@@ -1,0 +1,124 @@
+namespace pulse
+
+priv fn record(mut log: Vec<u64>, event: u64) {
+    log.push(event)
+}
+
+priv fn double_record(mut log: Vec<u64>, event: u64) {
+    log.push(event * 2)
+}
+
+priv fn even(event: u64) -> bool {
+    event % 2 == 0
+}
+
+test "publish informs subscribers in order" {
+    let bus = Bus.new<u64, Vec<u64>>(4)
+    bus.subscribe(record)
+    bus.subscribe(double_record)
+    let log: Vec<u64> = []
+    assert bus.publish(mut log, 3) == 2
+    assert log == [3, 6]
+}
+
+test "filter and unsubscribe work" {
+    let bus = Bus.new<u64, Vec<u64>>(4)
+    let id = bus.subscribe_when(even, record)
+    bus.subscribe(double_record)
+    let log: Vec<u64> = []
+    assert bus.publish(mut log, 3) == 1
+    assert bus.publish(mut log, 4) == 2
+    assert bus.unsubscribe(id)
+    assert !bus.unsubscribe(id)
+    assert bus.listener_count() == 1
+    assert bus.publish(mut log, 2) == 1
+    assert log == [6, 4, 8, 4]
+}
+
+test "queue rejects overflow and drains FIFO with a budget" {
+    let bus = Bus.new<u64, Vec<u64>>(2)
+    bus.subscribe(record)
+    let log: Vec<u64> = []
+    assert bus.enqueue(10).is_none()
+    assert bus.enqueue(20).is_none()
+    assert bus.enqueue(30) == .Some(30)
+    assert bus.pending() == 2
+    assert bus.drain(mut log, 1) == 1
+    assert log == [10]
+    assert bus.enqueue(30).is_none()
+    assert bus.drain(mut log, 10) == 2
+    assert log == [10, 20, 30]
+    assert bus.pending() == 0
+}
+
+priv fn record_text(mut log: Vec<str>, event: str) {
+    log.push(event.clone())
+}
+
+priv fn record_tagged(mut log: Vec<str>, event: str) {
+    log.push("tag: ${event}")
+}
+
+test "owned payloads are borrowed during fanout and preserved on rejection" {
+    let bus = Bus.new<str, Vec<str>>(1)
+    bus.subscribe(record_text)
+    bus.subscribe(record_tagged)
+    let log: Vec<str> = []
+    let event = "a payload long enough to exceed the inline string limit"
+    assert bus.publish(mut log, event) == 2
+    assert event.len() > 23
+    assert bus.enqueue(move event).is_none()
+    let .Some(rejected) = bus.enqueue("another long owned payload to preserve") else { assert false; return }
+    assert rejected == "another long owned payload to preserve"
+    assert bus.drain(mut log, 1) == 1
+    assert log.len() == 4
+    assert log[0] == log[2]
+    assert log[1] == log[3]
+}
+
+test "unsubscribe preserves order; resubscribe appends" {
+    let bus = Bus.new<u64, Vec<u64>>(1)
+    let first = bus.subscribe(record)
+    let second = bus.subscribe(double_record)
+    assert bus.unsubscribe(first)
+    let third = bus.subscribe(record)
+    assert first != third
+    assert second != third
+    let log: Vec<u64> = []
+    assert bus.publish(mut log, 9) == 2
+    assert log == [18, 9]
+}
+
+test "empty bus and zero-capacity queue are well defined" {
+    let bus = Bus.new<u64, Vec<u64>>(0)
+    let log: Vec<u64> = []
+    assert bus.publish(mut log, 7) == 0
+    assert bus.enqueue(7) == .Some(7)
+    assert bus.pending() == 0
+    assert bus.capacity() == 0
+    assert bus.drain(mut log, 10) == 0
+    assert log.is_empty()
+}
+
+test "zero drain budget leaves queued events untouched" {
+    let bus = Bus.new<u64, Vec<u64>>(1)
+    bus.subscribe(record)
+    let log: Vec<u64> = []
+    assert bus.enqueue(1).is_none()
+    assert bus.drain(mut log, 0) == 0
+    assert bus.pending() == 1
+    assert log.is_empty()
+    assert bus.drain(mut log, 1) == 1
+    assert log == [1]
+}
+
+test "queued events consult subscriptions at delivery time" {
+    let bus = Bus.new<u64, Vec<u64>>(2)
+    let old = bus.subscribe(record)
+    assert bus.enqueue(9).is_none()
+    assert bus.unsubscribe(old)
+    bus.subscribe(double_record)
+    let log: Vec<u64> = []
+    assert bus.drain(mut log, 2) == 1
+    assert log == [18]
+}

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export PULSE_UID="$(id -u)"
+export PULSE_GID="$(id -g)"
+exec docker compose --project-directory "$root" -f "$root/compose.yaml" run --rm blood "$@"

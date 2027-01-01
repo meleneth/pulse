@@ -1,0 +1,15 @@
+stages:
+  - verify
+
+verify:
+  stage: verify
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker build -t pulse-ci .
+    - docker run --rm --entrypoint /bin/bash pulse-ci ./bin/verify

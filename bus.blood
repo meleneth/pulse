@@ -1,0 +1,92 @@
+namespace pulse
+
+@derive(Copy, Eq)
+pub struct Subscription {
+    priv id: u64
+}
+
+@derive(Copy)
+priv struct Listener<E: Discard, C: Discard> {
+    id: Subscription
+    handler: fn(mut C, E) -> ()
+    filter: fn(E) -> bool
+}
+
+pub struct Bus<E: Discard, C: Discard> {
+    priv listeners: Vec<Listener<E, C>>
+    priv queue: std.VecDeque<E>
+    priv limit: u64
+    priv next_id: u64
+}
+
+pub fn Bus.new<E: std.Storable, C: std.Storable>(capacity: u64) -> Bus<E, C> {
+    Bus { listeners: [], queue: std.VecDeque.new(), limit: capacity, next_id: 0 }
+}
+
+priv fn accept_all<E>(_event: E) -> bool {
+    true
+}
+
+pub fn Bus.subscribe<E: std.Storable, C: std.Storable>(mut bus: Bus<E, C>, handler: fn(mut C, E) -> ()) -> Subscription {
+    bus.subscribe_when(accept_all<E>, handler)
+}
+
+pub fn Bus.subscribe_when<E: std.Storable, C: std.Storable>(mut bus: Bus<E, C>, filter: fn(E) -> bool, handler: fn(mut C, E) -> ()) -> Subscription {
+    let id = Subscription { id: bus.next_id }
+    bus.next_id += 1
+    bus.listeners.push(Listener { id, handler, filter })
+    id
+}
+
+pub fn Bus.unsubscribe<E: std.Storable, C: std.Storable>(mut bus: Bus<E, C>, id: Subscription) -> bool {
+    for i in 0..bus.listeners.len() {
+        if bus.listeners[i].id == id {
+            let _removed = bus.listeners.remove(i) catch { std.NotFound { .. } => return false }
+            return true
+        }
+    }
+    false
+}
+
+pub fn Bus.listener_count<E: std.Storable, C: std.Storable>(bus: Bus<E, C>) -> u64 {
+    bus.listeners.len()
+}
+
+pub fn Bus.pending<E: std.Storable, C: std.Storable>(bus: Bus<E, C>) -> u64 {
+    bus.queue.len()
+}
+
+pub fn Bus.capacity<E: std.Storable, C: std.Storable>(bus: Bus<E, C>) -> u64 {
+    bus.limit
+}
+
+pub fn Bus.publish<E: std.Storable, C: std.Storable>(bus: Bus<E, C>, mut context: C, event: E) -> u64 {
+    let count: u64 = 0
+    for listener in bus.listeners {
+        let filter = listener.filter
+        if filter(event) {
+            let handler = listener.handler
+            handler(mut context, event)
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn Bus.enqueue<E: std.Storable, C: std.Storable>(mut bus: Bus<E, C>, move event: E) -> Option<E> {
+    if bus.queue.len() >= bus.limit {
+        return .Some(move event)
+    }
+    bus.queue.push_back(move event)
+    .None
+}
+
+pub fn Bus.drain<E: std.Storable, C: std.Storable>(mut bus: Bus<E, C>, mut context: C, budget: u64) -> u64 {
+    let count: u64 = 0
+    while count < budget {
+        let .Some(event) = bus.queue.pop_front() else { break }
+        bus.publish(mut context, event)
+        count += 1
+    }
+    count
+}

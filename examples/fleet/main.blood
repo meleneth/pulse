@@ -1,0 +1,57 @@
+namespace fleet
+
+@derive(Copy)
+pub enum Event {
+    Assigned { agent: u64 }
+    Completed { agent: u64 }
+}
+
+pub struct Fleet {
+    assigned: u64
+    completed: u64
+    history: Vec<u64>
+}
+
+priv fn is_completed(event: Event) -> bool {
+    event is .Completed { .. }
+}
+
+priv fn update(mut fleet: Fleet, event: Event) {
+    match event {
+        Event.Assigned { agent } => {
+            fleet.assigned += 1
+            fleet.history.push(agent)
+        }
+        Event.Completed { agent } => {
+            fleet.completed += 1
+            fleet.history.push(agent)
+        }
+    }
+}
+
+priv fn count_completed(mut completed: Fleet, _event: Event) {
+    completed.history.push(99)
+}
+
+pub fn run() -> Fleet {
+    let bus = pulse.Bus.new<Event, Fleet>(8)
+    let fleet = Fleet { assigned: 0, completed: 0, history: [] }
+    bus.subscribe(update)
+    bus.subscribe_when(is_completed, count_completed)
+    assert bus.enqueue(.Assigned { agent: 7 }).is_none()
+    assert bus.enqueue(.Completed { agent: 7 }).is_none()
+    assert bus.drain(mut fleet, 8) == 2
+    fleet
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let fleet = run()
+    std.sys.Stdio.write_out("assigned: ${fleet.assigned}, completed: ${fleet.completed}\n")?
+}
+
+test "consumer uses typed events and filtered subscribers" {
+    let fleet = run()
+    assert fleet.assigned == 1
+    assert fleet.completed == 1
+    assert fleet.history == [7, 7, 99]
+}

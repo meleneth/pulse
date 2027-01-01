@@ -1,0 +1,11 @@
+services:
+  blood:
+    build:
+      context: .
+    working_dir: /workspace
+    user: "${PULSE_UID:-1000}:${PULSE_GID:-1000}"
+    environment:
+      HOME: /tmp
+    volumes:
+      - .:/workspace
+    init: true
